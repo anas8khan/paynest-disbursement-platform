@@ -1,19 +1,19 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Building2, KeyRound, Lock, Mail, ShieldCheck, UserCog, Users } from "lucide-react";
+import { ArrowLeft, KeyRound, Lock, Mail, ShieldCheck, UserCog, UserRound, UserX } from "lucide-react";
 import { useStore } from "../store/StoreContext";
 import { DEMO_OTP, DEMO_PASSWORD } from "../store/generator";
 import { Alert, Logo } from "../components/ui";
 
 const DEMO_ACCOUNTS = [
-  { email: "superadmin@paynest.in", role: "Super Admin", who: "Platform owner – PayNest", icon: ShieldCheck, note: "2FA" },
-  { email: "rohit@sharmalogistics.in", role: "Company Admin", who: "Sharma Logistics", icon: UserCog, note: "2FA" },
-  { email: "neha@sharmalogistics.in", role: "Company User", who: "Sharma Logistics · ₹1L/txn limit", icon: Users },
-  { email: "kavita@greenleafagro.in", role: "Company Admin", who: "GreenLeaf Agro Foods", icon: Building2 },
+  { email: "rohit@sharmalogistics.in", role: "Admin", who: "Rohit Sharma · Director", icon: ShieldCheck, note: "2FA" },
+  { email: "priya@sharmalogistics.in", role: "Admin", who: "Priya Nair · Finance Manager", icon: UserCog, note: "2FA" },
+  { email: "neha@sharmalogistics.in", role: "User", who: "Neha · ₹1L per payout, ₹10L / day", icon: UserRound },
+  { email: "imran@sharmalogistics.in", role: "User (restricted)", who: "Imran · ₹50K per payout, can't add beneficiaries", icon: UserX },
 ];
 
 export default function Login() {
-  const { login, completeLogin } = useStore();
+  const { db, login, completeLogin } = useStore();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,9 +23,8 @@ export default function Login() {
 
   const finish = (u) => {
     completeLogin(u.id);
-    navigate(u.role === "super_admin" ? "/admin" : "/app", { replace: true });
+    navigate("/", { replace: true });
   };
-
   const submit = (e) => {
     e.preventDefault();
     setError("");
@@ -36,13 +35,11 @@ export default function Login() {
       setOtp("");
     } else finish(r.user);
   };
-
   const verifyOtp = (e) => {
     e.preventDefault();
-    if (otp.trim() !== DEMO_OTP) return setError("Incorrect code. For this demo the code is " + DEMO_OTP + ".");
+    if (otp.trim() !== DEMO_OTP) return setError(`Incorrect code. For this demo the code is ${DEMO_OTP}.`);
     finish(pending);
   };
-
   const quick = (acc) => {
     setEmail(acc.email);
     setPassword(DEMO_PASSWORD);
@@ -55,13 +52,14 @@ export default function Login() {
       <section className="login__hero">
         <Logo light />
         <div>
-          <h1>Bank payouts for every company, from one secure platform.</h1>
-          <p>Multi-tenant IMPS / NEFT disbursements with prepaid wallets, beneficiary verification, transparent fees and real-time reconciliation.</p>
+          <span className="login__company">{db.company.legalName}</span>
+          <h1>Pay drivers, vendors and staff straight to their bank accounts.</h1>
+          <p>One secure place for your team to send IMPS / NEFT payouts – with spending limits for every user, instant bank references and complete records.</p>
           <ul className="login__points">
-            <li>Prepaid wallet per company, credited after deposit verification</li>
-            <li>Payout limits per user, per transaction and per day</li>
-            <li>Bank fee and platform fee tracked separately</li>
-            <li>Daily billing, CSV / Excel / PDF exports and full audit trail</li>
+            <li>Payout wallet funded by Admins, with a full ledger</li>
+            <li>Per-user limits per payout and per day</li>
+            <li>Every payout tracked with status and bank UTR</li>
+            <li>Reports, CSV / Excel / PDF exports and a complete audit trail</li>
           </ul>
         </div>
         <small>Clickable prototype · all data is fictional · no real money moves</small>
@@ -72,13 +70,13 @@ export default function Login() {
           {!pending ? (
             <form onSubmit={submit} noValidate>
               <h2>Sign in</h2>
-              <p className="muted">Use your registered work email.</p>
+              <p className="muted">Use your company email.</p>
               {error && <Alert tone="error">{error}</Alert>}
               <label className="field">
                 <span className="field__label">Email</span>
                 <span className="input-icon">
                   <Mail size={16} />
-                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.in" autoComplete="username" required />
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@sharmalogistics.in" autoComplete="username" required />
                 </span>
               </label>
               <label className="field">

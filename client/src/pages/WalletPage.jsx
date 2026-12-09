@@ -1,41 +1,42 @@
 import { useMemo, useState } from "react";
-import { Copy, HandCoins, Landmark, Wallet } from "lucide-react";
-import { useStore } from "../../store/StoreContext";
-import { Alert, Card, DataTable, DateRange, ExportMenu, Field, Modal, PageHeader, StatCard, StatusBadge, Tabs, inRange, presetRange, useToast } from "../../components/ui";
-import { dayKey, fmtDate, fmtDateTime, inr } from "../../utils/format";
+import { useSearchParams } from "react-router-dom";
+import { Copy, HandCoins, Wallet } from "lucide-react";
+import { useStore } from "../store/StoreContext";
+import { Alert, Card, DataTable, DateRange, ExportMenu, Field, Modal, PageHeader, Tabs, inRange, presetRange, useToast } from "../components/ui";
+import { dayKey, fmtDate, fmtDateTime, inr } from "../utils/format";
 
-const TYPE_LABEL = { DEPOSIT: "Deposit", PAYOUT: "Payout", BANK_FEE: "Bank fee", PLATFORM_FEE: "Platform fee", REFUND: "Refund" };
+const TYPE_LABEL = { DEPOSIT: "Funds added", PAYOUT: "Payout", BANK_FEE: "Bank fee", REFUND: "Refund" };
+const EMPTY = () => ({ amount: "", utr: "", mode: "RTGS", transferDate: dayKey(new Date()), source: "Main operating account – HDFC Bank ****4417" });
 
 export default function WalletPage() {
-  const { db, user, company, balances, submitDeposit, userById } = useStore();
+  const { db, company, balance, isAdmin, addFunds, userById } = useStore();
   const toast = useToast();
+  const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState("ledger");
   const [range, setRange] = useState(() => presetRange(6));
-  const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ amount: "", utr: "", mode: "NEFT", depositDate: dayKey(new Date()) });
-  const balance = balances[company.id] || 0;
-  const acct = db.settings.ownerAccount;
+  const [f, setF] = useState(EMPTY);
+  const open = isAdmin && params.get("add") === "1";
+  const acct = db.settings.payoutAccount;
 
   // Ledger with running balance (oldest → newest), then shown newest first.
   const ledger = useMemo(() => {
     let run = 0;
     return db.ledger
-      .filter((e) => e.companyId === company.id)
       .map((e) => ({ ...e, balance: (run = Math.round((run + e.amount) * 100) / 100) }))
       .filter((e) => inRange(e.at, range))
       .reverse();
-  }, [db.ledger, company.id, range]);
-  const deposits = db.deposits.filter((d) => d.companyId === company.id);
+  }, [db.ledger, range]);
   const credits = ledger.filter((e) => e.amount > 0).reduce((s, e) => s + e.amount, 0);
   const debits = ledger.filter((e) => e.amount < 0).reduce((s, e) => s + e.amount, 0);
 
   const valid = Number(f.amount) >= 1000 && f.utr.trim().length >= 10;
+  const close = () => setParams({}, { replace: true });
   const submit = () => {
-    submitDeposit({ amount: Number(f.amount), utr: f.utr.trim().toUpperCase(), mode: f.mode, depositDate: f.depositDate });
-    toast("Deposit submitted – it will be credited after verification");
-    setOpen(false);
-    setF({ amount: "", utr: "", mode: "NEFT", depositDate: dayKey(new Date()) });
-    setTab("deposits");
+    addFunds({ amount: Number(f.amount), utr: f.utr.trim().toUpperCase(), mode: f.mode, transferDate: f.transferDate, source: f.source, note: "Transferred to payout account" });
+    toast(`${inr(f.amount, false)} added to the wallet`);
+    setF(EMPTY());
+    setTab("funds");
+    close();
   };
   const copy = (v) => navigator.clipboard?.writeText(v).then(() => toast("Copied"));
 
@@ -53,10 +54,10 @@ export default function WalletPage() {
     <>
       <PageHeader
         title="Wallet"
-        subtitle="Prepaid balance held with PayNest. Every movement is recorded in the ledger."
+        subtitle="Payout budget held in the company's dedicated payout account. Every movement is recorded in the ledger."
         actions={
-          user.role === "company_admin" && (
-            <button className="btn btn--primary" onClick={() => setOpen(true)}>
+          isAdmin && (
+            <button className="btn btn--primary" onClick={() => setParams({ add: "1" })}>
               <HandCoins size={16} /> Add funds
             </button>
           )
@@ -74,7 +75,7 @@ export default function WalletPage() {
             <span>Debits in period <b>{inr(-debits, false)}</b></span>
           </div>
         </div>
-        <Card title="How to add funds" subtitle="Transfer to the PayNest pooled payout account, then submit the UTR">
+        <Card title="Dedicated payout account" subtitle="All payouts are sent from this account through the bank API">
           <div className="bank-details">
             {[
               ["Account name", acct.name],
@@ -82,6 +83,7 @@ export default function WalletPage() {
               ["Account number", acct.accountNumber],
               ["IFSC", acct.ifsc],
               ["Branch", acct.branch],
+              ["Type", acct.type],
             ].map(([k, v]) => (
               <div key={k}>
                 <span>{k}</span>
@@ -94,13 +96,15 @@ export default function WalletPage() {
               </div>
             ))}
           </div>
-          <p className="muted small">The Super Admin matches your UTR with the bank statement and credits the wallet – usually within 30 minutes during banking hours.</p>
+          <p className="muted small">
+            To add funds, an Admin transfers money from the main company account to this account and records it here. In production the bank statement API confirms the credit automatically, and the wallet is reconciled with the real bank balance every day.
+          </p>
         </Card>
       </div>
 
       <Card pad={false}>
         <div className="toolbar toolbar--wrap">
-          <Tabs value={tab} onChange={setTab} tabs={[{ value: "ledger", label: "Ledger" }, { value: "deposits", label: "Deposits", count: deposits.filter((d) => d.status === "pending").length || undefined }]} />
+          <Tabs value={tab} onChange={setTab} tabs={[{ value: "ledger", label: "Ledger" }, { value: "funds", label: "Funds added" }]} />
           {tab === "ledger" && (
             <>
               <DateRange value={range} onChange={setRange} />
@@ -112,16 +116,15 @@ export default function WalletPage() {
           <DataTable rows={ledger} columns={ledgerCols} pageSize={15} />
         ) : (
           <DataTable
-            rows={deposits}
+            rows={[...db.funds].sort((a, b) => b.addedAt.localeCompare(a.addedAt))}
             columns={[
               { key: "id", label: "Reference", render: (d) => <span className="mono">{d.id}</span> },
-              { key: "amount", label: "Amount", align: "right", render: (d) => inr(d.amount, false) },
+              { key: "amount", label: "Amount", align: "right", render: (d) => <b>{inr(d.amount, false)}</b> },
               { key: "mode", label: "Mode", render: (d) => d.mode },
               { key: "utr", label: "UTR", render: (d) => <span className="mono small">{d.utr}</span> },
-              { key: "date", label: "Deposit date", render: (d) => fmtDate(d.depositDate) },
-              { key: "by", label: "Submitted by", render: (d) => userById(d.submittedBy)?.name },
-              { key: "status", label: "Status", render: (d) => <StatusBadge status={d.status} /> },
-              { key: "note", label: "Note", render: (d) => <span className="muted">{d.note || "—"}</span> },
+              { key: "date", label: "Transfer date", render: (d) => fmtDate(d.transferDate) },
+              { key: "source", label: "From", render: (d) => <span className="muted">{d.source}</span> },
+              { key: "by", label: "Added by", render: (d) => <span>{userById(d.addedBy)?.name}<small className="block muted">{fmtDateTime(d.addedAt)}</small></span> },
             ]}
           />
         )}
@@ -129,36 +132,40 @@ export default function WalletPage() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title="Add funds to wallet"
         footer={
           <>
-            <button className="btn btn--ghost" onClick={() => setOpen(false)}>Cancel</button>
+            <button className="btn btn--ghost" onClick={close}>Cancel</button>
             <button className="btn btn--primary" disabled={!valid} onClick={submit}>
-              <Landmark size={16} /> Submit for verification
+              <HandCoins size={16} /> Add {Number(f.amount) > 0 ? inr(f.amount, false) : "funds"}
             </button>
           </>
         }
       >
         <Alert tone="info">
-          First transfer the money from your company bank account to <b>{acct.name}</b>, A/c <span className="mono">{acct.accountNumber}</span>, IFSC <span className="mono">{acct.ifsc}</span>. Then enter the details below.
+          First transfer the money to the payout account <span className="mono">{acct.accountNumber}</span> ({acct.ifsc}), then record the transfer here so the wallet is credited.
         </Alert>
         <div className="form-grid">
           <Field label="Amount transferred (₹)" required hint="Minimum ₹1,000">
-            <input type="number" min="1000" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+            <input type="number" min="1000" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} autoFocus />
           </Field>
           <Field label="Transfer mode" required>
             <select value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value })}>
-              <option>NEFT</option>
               <option>RTGS</option>
+              <option>NEFT</option>
               <option>IMPS</option>
+              <option>Internal transfer</option>
             </select>
           </Field>
-          <Field label="UTR / bank reference" required hint="From your bank's transfer confirmation">
+          <Field label="UTR / bank reference" required hint="From the bank's transfer confirmation">
             <input value={f.utr} onChange={(e) => setF({ ...f, utr: e.target.value })} className="mono" maxLength={22} />
           </Field>
           <Field label="Transfer date" required>
-            <input type="date" value={f.depositDate} max={dayKey(new Date())} onChange={(e) => setF({ ...f, depositDate: e.target.value })} />
+            <input type="date" value={f.transferDate} max={dayKey(new Date())} onChange={(e) => setF({ ...f, transferDate: e.target.value })} />
+          </Field>
+          <Field label="From account">
+            <input value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} />
           </Field>
         </div>
       </Modal>

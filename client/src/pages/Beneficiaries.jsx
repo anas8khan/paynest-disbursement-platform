@@ -1,17 +1,17 @@
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CircleCheck, CircleX, Download, Loader2, Plus, Search, Send, ShieldCheck, Trash2, Upload } from "lucide-react";
-import { useStore } from "../../store/StoreContext";
-import { Alert, DataTable, Field, Modal, PageHeader, StatusBadge, Card, useToast } from "../../components/ui";
-import { ACCOUNT_RE, lookupIfsc } from "../../utils/ifsc";
-import { fmtDate, maskAccount } from "../../utils/format";
+import { useStore } from "../store/StoreContext";
+import { Alert, Card, DataTable, Field, Modal, PageHeader, StatusBadge, useToast } from "../components/ui";
+import { ACCOUNT_RE, lookupIfsc } from "../utils/ifsc";
+import { fmtDate, maskAccount } from "../utils/format";
 
 const SAMPLE_CSV = `name,account_number,ifsc,bank_name
-Ravi Kumar,123456789012,SBIN0001234,State Bank of India
+Ravi Kumar (Driver),123456789012,SBIN0001234,State Bank of India
 Asha Devi,50100234567891,HDFC0000456,HDFC Bank
 Prem Transport,918020045678,UTIB0000789,Axis Bank
 Invalid Row,12345,ABCD1234567,Unknown Bank
-Sunil Yadav,33021987654,PUNB0123400,Punjab National Bank
+Sunil Yadav (Driver),33021987654,PUNB0123400,Punjab National Bank
 `;
 
 function parseCsv(text) {
@@ -44,23 +44,24 @@ function AddBeneficiary({ open, onClose, existing }) {
   const { addBeneficiaries } = useStore();
   const toast = useToast();
   const [f, setF] = useState({ name: "", accountNumber: "", confirm: "", ifsc: "" });
-  const [verify, setVerify] = useState(null); // null | "loading" | {ok, name}
-  const set = (k) => (e) => {
-    setF({ ...f, [k]: k === "ifsc" ? e.target.value.toUpperCase() : e.target.value });
+  const [verify, setVerify] = useState(null); // null | "loading" | { ok, name }
+  const set = (k, v) => {
+    setF({ ...f, [k]: v });
     setVerify(null);
   };
   const ifsc = f.ifsc.length >= 11 ? lookupIfsc(f.ifsc) : null;
+  const duplicate = existing.some((b) => b.accountNumber === f.accountNumber && b.ifsc === f.ifsc);
   const errors = {
     name: f.name && f.name.trim().length < 3 ? "Enter the full name as per bank records" : "",
-    accountNumber: f.accountNumber && !ACCOUNT_RE.test(f.accountNumber) ? "9–18 digits" : existing.some((b) => b.accountNumber === f.accountNumber && b.ifsc === f.ifsc) ? "This account is already registered" : "",
+    accountNumber: f.accountNumber && !ACCOUNT_RE.test(f.accountNumber) ? "9–18 digits" : duplicate ? "This account is already registered" : "",
     confirm: f.confirm && f.confirm !== f.accountNumber ? "Account numbers do not match" : "",
     ifsc: ifsc && !ifsc.valid ? ifsc.error : "",
   };
-  const valid = f.name.trim().length >= 3 && ACCOUNT_RE.test(f.accountNumber) && f.confirm === f.accountNumber && ifsc?.valid && !errors.accountNumber;
+  const valid = f.name.trim().length >= 3 && ACCOUNT_RE.test(f.accountNumber) && f.confirm === f.accountNumber && ifsc?.valid && !duplicate;
 
   const pennyDrop = () => {
     setVerify("loading");
-    setTimeout(() => setVerify({ ok: !f.accountNumber.endsWith("000"), name: f.name.trim().toUpperCase() }), 1400);
+    setTimeout(() => setVerify({ ok: !f.accountNumber.endsWith("000"), name: f.name.trim().replace(/\s*\(.*\)$/, "").toUpperCase() }), 1400);
   };
   const close = () => {
     setF({ name: "", accountNumber: "", confirm: "", ifsc: "" });
@@ -73,6 +74,7 @@ function AddBeneficiary({ open, onClose, existing }) {
     toast(`${f.name.trim()} added${verified ? " and verified" : " – verification pending"}`);
     close();
   };
+  const digits = (k) => (e) => set(k, e.target.value.replace(/\D/g, ""));
 
   return (
     <Modal
@@ -90,16 +92,16 @@ function AddBeneficiary({ open, onClose, existing }) {
     >
       <div className="form-grid">
         <Field label="Beneficiary name" required error={errors.name}>
-          <input value={f.name} onChange={set("name")} placeholder="As per bank records" autoFocus />
+          <input value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="As per bank records" autoFocus />
         </Field>
         <Field label="IFSC" required error={errors.ifsc} hint={ifsc?.valid ? `${ifsc.bank} · ${ifsc.branch}` : "e.g. HDFC0001234"}>
-          <input value={f.ifsc} onChange={set("ifsc")} maxLength={11} placeholder="ABCD0123456" className="mono" />
+          <input value={f.ifsc} onChange={(e) => set("ifsc", e.target.value.toUpperCase())} maxLength={11} placeholder="ABCD0123456" className="mono" />
         </Field>
         <Field label="Account number" required error={errors.accountNumber}>
-          <input value={f.accountNumber} onChange={(e) => set("accountNumber")({ target: { value: e.target.value.replace(/\D/g, "") } })} inputMode="numeric" maxLength={18} className="mono" />
+          <input value={f.accountNumber} onChange={digits("accountNumber")} inputMode="numeric" maxLength={18} className="mono" />
         </Field>
         <Field label="Confirm account number" required error={errors.confirm}>
-          <input value={f.confirm} onChange={(e) => set("confirm")({ target: { value: e.target.value.replace(/\D/g, "") } })} inputMode="numeric" maxLength={18} className="mono" onPaste={(e) => e.preventDefault()} />
+          <input value={f.confirm} onChange={digits("confirm")} inputMode="numeric" maxLength={18} className="mono" onPaste={(e) => e.preventDefault()} />
         </Field>
       </div>
       {ifsc?.valid && (
@@ -110,7 +112,7 @@ function AddBeneficiary({ open, onClose, existing }) {
       <div className="verify-box">
         <div>
           <strong>Bank account verification (penny drop)</strong>
-          <small>₹1 is sent to the account and the name registered with the bank is matched. Optional, but verified beneficiaries can be paid immediately.</small>
+          <small>₹1 is sent to the account and the name registered with the bank is matched. Optional, but only verified beneficiaries can be paid.</small>
         </div>
         {verify === "loading" ? (
           <span className="muted">
@@ -168,9 +170,8 @@ function BulkUpload({ open, onClose, existing }) {
     file.text().then((t) => load(t, file.name));
     e.target.value = "";
   };
-  const sample = () => {
-    const blob = new Blob([SAMPLE_CSV], { type: "text/csv" });
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "beneficiaries-template.csv" });
+  const template = () => {
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([SAMPLE_CSV], { type: "text/csv" })), download: "beneficiaries-template.csv" });
     a.click();
   };
   const good = rows?.filter((r) => !r.errors.length) || [];
@@ -181,7 +182,7 @@ function BulkUpload({ open, onClose, existing }) {
     onClose();
   };
   const importRows = () => {
-    addBeneficiaries(good.map((r) => ({ name: r.name, accountNumber: r.accountNumber, ifsc: r.ifsc, bankName: r.bankResolved, branch: r.branch, status: "verified", verifiedName: r.name.toUpperCase() })), "bulk");
+    addBeneficiaries(good.map((r) => ({ name: r.name, accountNumber: r.accountNumber, ifsc: r.ifsc, bankName: r.bankResolved, branch: r.branch, status: "verified", verifiedName: r.name.replace(/\s*\(.*\)$/, "").toUpperCase() })), "bulk");
     toast(`${good.length} beneficiaries imported${rows.length - good.length ? ` · ${rows.length - good.length} rows skipped` : ""}`);
     close();
   };
@@ -211,7 +212,7 @@ function BulkUpload({ open, onClose, existing }) {
         <button className="btn btn--ghost" onClick={() => load(SAMPLE_CSV, "sample.csv")}>
           Use sample data
         </button>
-        <button className="link-btn" onClick={sample}>
+        <button className="link-btn" onClick={template}>
           <Download size={14} /> Download template
         </button>
         <input ref={input} type="file" accept=".csv,text/csv" hidden onChange={onFile} />
@@ -261,14 +262,14 @@ function BulkUpload({ open, onClose, existing }) {
 }
 
 export default function Beneficiaries() {
-  const { db, user, company, verifyBeneficiary, removeBeneficiary, userById } = useStore();
+  const { db, user, isAdmin, verifyBeneficiary, removeBeneficiary, userById } = useStore();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
-  const mine = useMemo(() => db.beneficiaries.filter((b) => b.companyId === company.id), [db.beneficiaries, company.id]);
-  const rows = mine.filter((b) => (status === "all" || b.status === status) && (!q || `${b.name} ${b.accountNumber} ${b.ifsc} ${b.bankName}`.toLowerCase().includes(q.toLowerCase())));
-  const canEdit = user.role === "company_admin" || user.permissions.beneficiary;
+  const all = db.beneficiaries;
+  const rows = all.filter((b) => (status === "all" || b.status === status) && (!q || `${b.name} ${b.accountNumber} ${b.ifsc} ${b.bankName}`.toLowerCase().includes(q.toLowerCase())));
+  const canEdit = isAdmin || user.permissions.beneficiary;
   const closeParam = (k) => {
     params.delete(k);
     setParams(params, { replace: true });
@@ -278,7 +279,7 @@ export default function Beneficiaries() {
     <>
       <PageHeader
         title="Beneficiaries"
-        subtitle={`${mine.length} registered · ${mine.filter((b) => b.status === "verified").length} verified`}
+        subtitle={`${all.length} registered · ${all.filter((b) => b.status === "verified").length} verified`}
         actions={
           canEdit && (
             <>
@@ -292,7 +293,7 @@ export default function Beneficiaries() {
           )
         }
       />
-      {!canEdit && <Alert tone="info">Your Company Admin has not given you permission to add beneficiaries. You can still send payouts to existing ones.</Alert>}
+      {!canEdit && <Alert tone="info">Your Admin has not given you permission to add beneficiaries. You can still send payouts to existing ones.</Alert>}
       <Card pad={false}>
         <div className="toolbar">
           <span className="input-icon">
@@ -320,7 +321,7 @@ export default function Beneficiaries() {
               render: (b) => (
                 <div className="row-actions">
                   {b.status === "verified" ? (
-                    <Link className="btn btn--ghost btn--sm" to={`/app/payout?ben=${b.id}`}>
+                    <Link className="btn btn--ghost btn--sm" to={`/payout?ben=${b.id}`}>
                       <Send size={14} /> Pay
                     </Link>
                   ) : (
@@ -341,8 +342,8 @@ export default function Beneficiaries() {
           ]}
         />
       </Card>
-      <AddBeneficiary open={params.get("add") === "1" && canEdit} onClose={() => closeParam("add")} existing={mine} />
-      <BulkUpload open={params.get("bulk") === "1" && canEdit} onClose={() => closeParam("bulk")} existing={mine} />
+      <AddBeneficiary open={params.get("add") === "1" && canEdit} onClose={() => closeParam("add")} existing={all} />
+      <BulkUpload open={params.get("bulk") === "1" && canEdit} onClose={() => closeParam("bulk")} existing={all} />
     </>
   );
 }

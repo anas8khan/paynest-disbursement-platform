@@ -1,133 +1,62 @@
-# Development Phases – PayNest Multi-Tenant Bank Disbursement Platform
+# Development Phases – single-company payout platform
 
-Stack: **React (frontend) + Node.js (backend API) + PostgreSQL (ledger database) + Redis (queues/sessions)**, integrated with one partner bank's corporate API banking for IMPS / NEFT.
+Stack: **React (frontend) + Node.js (backend) + PostgreSQL + Redis**, integrated with the company's bank (corporate API banking) for IMPS / NEFT.
 
-Durations below assume a core team of **5–6 people** (see "Team" at the end) and that the bank's API package (documentation + sandbox credentials) arrives during Phase 0. Bank onboarding and UAT sign-off are usually the critical path, not coding.
+Removing the Super Admin and multi-tenancy cuts roughly **20–25 %** of the effort: no tenant onboarding, tenant isolation, deposit verification queue, platform-fee engine or platform billing. Durations assume a core team of **4–5 people**; bank onboarding and UAT remain the critical path.
 
 | # | Phase | Duration | Main outcome |
 |---|---|---|---|
-| 0 | Discovery, bank onboarding & design | 2–3 weeks | Signed-off scope, bank sandbox access, UI/UX design, architecture |
-| 1 | Foundation | 2 weeks | Repos, CI/CD, environments, auth skeleton, database schema |
-| 2 | Identity, tenants & access control | 2–3 weeks | Login + 2FA, sessions, roles, company onboarding, users & limits |
-| 3 | Wallet & ledger | 2–3 weeks | Double-entry ledger, wallets, deposits and Super Admin credit |
+| 0 | Discovery, bank onboarding & design | 2 weeks | Signed-off scope, bank sandbox access, final designs |
+| 1 | Foundation | 1–2 weeks | Repos, CI/CD, environments, database schema |
+| 2 | Login, users & limits | 2 weeks | Login + 2FA, sessions, Admin/User roles, limits and permissions |
+| 3 | Wallet & ledger | 2 weeks | Ledger, funds added, low-balance alert, bank balance check |
 | 4 | Beneficiaries | 2 weeks | Add / verify / bulk-upload beneficiaries, IFSC validation |
-| 5 | Payout engine & bank integration | 4–5 weeks | IMPS / NEFT payouts end-to-end against the bank sandbox |
-| 6 | Monitoring, reports & billing | 3 weeks | Transactions, dashboards, business summary, daily billing, exports |
-| 7 | Security hardening & compliance | 2 weeks (overlaps) | Audit logs, VAPT fixes, IP whitelisting, secrets, data protection |
-| 8 | Testing & UAT | 3 weeks | Functional, load and bank UAT sign-off |
-| 9 | Go-live & hypercare | 2–3 weeks | Production cut-over, pilot tenants, 24×7 support for first weeks |
-| 10 | Phase-2 enhancements | ongoing | Bulk payouts, maker-checker approvals, public API for tenants |
+| 5 | Payout engine & bank integration | 4 weeks | IMPS / NEFT end-to-end against the bank sandbox |
+| 6 | Reports & dashboard | 2 weeks | Transactions, dashboard, business summary, bank-charges report, exports |
+| 7 | Security, audit & reconciliation | 2 weeks (overlaps) | Audit log, daily reconciliation, VAPT fixes |
+| 8 | Testing & UAT | 2–3 weeks | Functional, failure and load tests; client and bank UAT |
+| 9 | Go-live & hypercare | 2 weeks | Production cut-over with low limits, then ramp up |
+| 10 | Enhancements | ongoing | Bulk payouts, maker–checker, Tally export, notifications |
 
-**Total to production: about 5–6 months** (phases overlap; the bank's UAT and production approval add 2–6 weeks depending on the bank).
+**Total to production: about 4–5 months.**
 
----
+## Phase details
 
-## Phase 0 – Discovery, bank onboarding & design (2–3 weeks)
+**0 – Discovery & bank onboarding.** Freeze scope (this prototype is the baseline). Send the API-banking request to the bank, sign the agreement, get sandbox credentials. Decide limits, roles, maker–checker and accounting export.
 
-- Requirement workshops; freeze the MVP scope (this prototype is the baseline).
-- **Bank onboarding:** send the API-banking request email (in the requirement document), sign the bank's API agreement, receive sandbox credentials, documentation, error codes, limits and fee schedule. Confirm webhook support, reconciliation files (API / SFTP), IP whitelisting and request-signing rules.
-- **Legal / compliance check** (see REQUIREMENTS.md): confirm the regulatory model for holding tenant funds in a pooled account.
-- UI/UX: wireframes → high-fidelity designs for every screen (this clickable prototype can be the starting point).
-- Architecture, data model, API contract (OpenAPI), non-functional targets (uptime, TPS, RPO/RTO).
+**1 – Foundation.** Monorepo (`client/` React, `server/` Node), CI/CD, dev / staging (bank sandbox) / production (bank live), infrastructure as code with static egress IPs, secrets manager, logging and backups.
 
-**Exit criteria:** signed scope + designs, bank sandbox credentials working with a test "balance" call, architecture approved.
+**2 – Login, users & limits.** Password hashing, lockout, password reset, JWT + refresh tokens, logout revokes the session, TOTP 2FA (mandatory for Admins). Admin manages users, per-payout and daily limits, permissions; company-wide limits in settings.
 
-## Phase 1 – Foundation (2 weeks)
+**3 – Wallet & ledger.** Append-only ledger; wallet balance derived from it with optimistic locking. Admin records funds moved to the payout account; bank balance / statement API confirms them. Low-balance alert.
 
-- Monorepo (`client/` React, `server/` Node), coding standards, linting, PR reviews.
-- CI/CD pipelines, environments: **dev → staging (bank sandbox) → production (bank live)**.
-- Cloud infrastructure as code (VPC, private DB subnet, static egress IPs for the bank whitelist, secrets manager, logging, backups).
-- PostgreSQL schema v1 with migrations; Redis; job queue (BullMQ).
-- Observability: structured logs, metrics, alerting, error tracking.
+**4 – Beneficiaries.** CRUD, IFSC validation, penny-drop verification via the bank, CSV import with row-level report, duplicate detection, bank beneficiary-registration rules (cooling period).
 
-## Phase 2 – Identity, tenants & access control (2–3 weeks)
+**5 – Payout engine & bank integration.** Pre-payout checks, atomic wallet debit, lifecycle `CREATED → PROCESSING → SUCCESS | FAILED → REVERSED`, bank adapter (token, signing, error mapping, UTR), idempotent references, webhook + status polling, automatic refunds.
 
-- Login with bcrypt/argon2 password hashing, account lockout, password reset.
-- Sessions with short-lived access tokens + refresh tokens; **logout revokes the token** (server-side denylist / session store).
-- Optional TOTP 2FA (mandatory for Super Admin and Company Admin).
-- Role-based access control: Super Admin → Company Admin → Company User; **tenant isolation enforced on every query** (company_id from the token, never from the request body; PostgreSQL row-level security as a second line of defence).
-- Super Admin: onboard company (KYC details, fee configuration, limits), suspend/reactivate.
-- Company Admin: create users, set per-transaction and daily limits, permissions.
+**6 – Reports & dashboard.** Transactions with filters and CSV / Excel / PDF export, dashboard, business summary, daily bank-charges report.
 
-## Phase 3 – Wallet & ledger (2–3 weeks)
+**7 – Security, audit & reconciliation.** Audit log for every critical action, daily reconciliation of ledger vs. bank statement with a mismatch report, OWASP checks, rate limiting, encryption, third-party VAPT.
 
-- **Double-entry ledger** (append-only `ledger_entries`); wallet balance is derived from the ledger and cached with optimistic locking – never edited directly.
-- Deposit intimation by tenant (amount, UTR, date) → Super Admin verifies against the bank statement → wallet credited.
-- Separate ledger accounts for payout principal, **bank fee** and **platform fee** so both fees reconcile independently.
-- Fee engine: per-tenant percentage or fixed platform fee; bank fee per mode; **no platform fee for the owner company**.
+**8 – Testing & UAT.** Unit tests for all money logic, integration tests against the sandbox, failure tests (timeouts, duplicate webhooks, late status), load test, client UAT, bank UAT sign-off.
 
-## Phase 4 – Beneficiaries (2 weeks)
-
-- Add / edit / deactivate beneficiaries (name, account number, IFSC, bank).
-- IFSC validation (RBI IFSC master or lookup API); optional bank account verification (penny drop / name match) via the bank API.
-- Bulk CSV upload with row-level validation report; duplicate detection.
-- Respect bank rules: beneficiary registration API, cooling period, maximum beneficiaries.
-
-## Phase 5 – Payout engine & bank integration (4–5 weeks)
-
-- Payout flow: select beneficiary → amount → IMPS/NEFT → validations (permission, user limit, company limit, mode limit, wallet balance, beneficiary status) → **atomic wallet hold** → bank API call.
-- Transaction lifecycle: `CREATED → PROCESSING → SUCCESS | FAILED → (REVERSED)` with full status history.
-- **Bank adapter** (one module per bank): OAuth/token refresh, request signing/encryption, response parsing, error-code mapping, UTR storage.
-- **Idempotency:** unique transaction reference sent to the bank; retries never create a second payment.
-- Final status via **bank webhook** (signature verified) with **status-enquiry polling** as fallback for timeouts.
-- Automatic refund to wallet on failure or reversal (ledger entries).
-- Daily **reconciliation job** against the bank's settlement/reconciliation file; mismatch report for operations.
-
-## Phase 6 – Monitoring, reports & billing (3 weeks)
-
-- Transaction history with filters (date range, beneficiary, amount, mode, status) and CSV / Excel / PDF export.
-- Platform-owner dashboard (tenants, total wallet balance, daily payout, revenue, bank fees, success rate + charts).
-- Tenant dashboard (wallet, today's payouts, pending, fees, quick actions).
-- Business summary for any date range.
-- **Daily billing job:** platform-fee report and bank-fee report per tenant, available to Super Admin and Company Admin.
-
-## Phase 7 – Security hardening & compliance (2 weeks, overlaps 5–6)
-
-- Audit logs for every critical action (login, beneficiary added, payout initiated, wallet credited, user created, settings changed) with user, IP and timestamp; append-only.
-- OWASP ASVS checks, rate limiting, input validation, CSRF/XSS protection, secure headers.
-- Encryption in transit (TLS 1.2+) and at rest; account numbers masked in UI and logs.
-- Secrets in a vault; key rotation; least-privilege IAM.
-- Optional: IP whitelisting per tenant, device fingerprinting.
-- **Third-party VAPT** (penetration test) and fixes – usually required by the bank before production.
-
-## Phase 8 – Testing & UAT (3 weeks)
-
-- Unit tests (fee engine, ledger, limits – 100% of money logic), integration tests against the bank sandbox, end-to-end UI tests.
-- Failure testing: bank timeouts, duplicate webhooks, delayed status, partial outages.
-- Load test for target volume (e.g. 50+ payouts/second).
-- Client UAT with test tenants; **bank UAT sign-off** with sample transactions.
-
-## Phase 9 – Go-live & hypercare (2–3 weeks)
-
-- Production bank credentials, IP whitelisting of production servers, webhook registration.
-- Go-live with the owner company and 1–2 pilot tenants, low limits first; then increase.
-- Runbooks (failed payout, reconciliation mismatch, bank outage), on-call rota, daily reconciliation review.
-
-## Phase 10 – Enhancements (after go-live)
-
-- Bulk payouts by CSV (sequential execution, per-row status) – listed as "optional future" in the requirements.
-- Maker–checker (second approver) for payouts above a threshold.
-- Public REST API + webhooks so tenants can integrate their own systems.
-- Multiple banks / smart routing, low-balance alerts, SMS/email notifications, monthly GST invoices for platform fees.
-
----
+**9 – Go-live.** Production credentials and IP whitelisting, webhook registration, go-live with low limits and a few beneficiaries, then increase; runbooks and support.
 
 ## Team
 
-| Role | Count | Main phases |
-|---|---|---|
-| Project manager / business analyst | 1 | All |
-| UI/UX designer | 1 (part-time) | 0, 6 |
-| React frontend developer | 1–2 | 1–6 |
-| Node.js backend developer (fintech / payments experience) | 2 | 1–9 |
-| DevOps / cloud engineer | 1 (part-time) | 1, 7, 9 |
-| QA engineer (manual + automation) | 1 | 4–9 |
-| Security auditor (external VAPT) | vendor | 7 |
+| Role | Count |
+|---|---|
+| Project manager / business analyst | 1 (part-time) |
+| UI/UX designer | 1 (part-time, phases 0 and 6) |
+| React developer | 1 |
+| Node.js developer with payments experience | 1–2 |
+| DevOps (part-time) and QA engineer | 1 + 1 |
+| VAPT vendor | external |
 
-## Milestones for the client
+## Milestones
 
-1. **M1 – Design sign-off** (end of Phase 0): clickable prototype + designs approved, bank sandbox live.
-2. **M2 – Core platform** (end of Phase 4): login, companies, users, wallets, deposits, beneficiaries working on staging.
-3. **M3 – Payouts in sandbox** (end of Phase 5): end-to-end IMPS/NEFT with the bank sandbox.
-4. **M4 – Feature complete** (end of Phase 7): reports, billing, audit, security fixes.
-5. **M5 – Go-live** (end of Phase 9): production payouts for pilot tenants.
+1. **M1 – Design sign-off** (end of Phase 0): prototype approved, bank sandbox live.
+2. **M2 – Core** (end of Phase 4): login, users, wallet, beneficiaries on staging.
+3. **M3 – Payouts in sandbox** (end of Phase 5).
+4. **M4 – Feature complete** (end of Phase 7).
+5. **M5 – Go-live** (end of Phase 9).
