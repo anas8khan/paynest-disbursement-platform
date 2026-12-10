@@ -1,26 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowLeft, CircleCheck, CircleX, Clock, Copy, Hourglass, Landmark, Search, Send, ShieldCheck, Zap } from "lucide-react";
-import { useStore } from "../store/StoreContext";
-import { Alert, Card, Field, Modal, PageHeader, StatusBadge, useToast } from "../components/ui";
-import { calcFees } from "../utils/fees";
-import { payoutChecks } from "../utils/payoutRules";
-import { fmtDateTime, inr, maskAccount } from "../utils/format";
+import { ArrowLeft, CircleCheck, CircleX, Copy, Hourglass, Landmark, Search, Send, ShieldCheck, Zap, Clock } from "lucide-react";
+import { useStore } from "../../store/StoreContext";
+import { Alert, Card, Field, Modal, PageHeader, StatusBadge, useToast } from "../../components/ui";
+import { calcFees } from "../../utils/fees";
+import { payoutChecks } from "../../utils/payoutRules";
+import { fmtDateTime, inr, maskAccount } from "../../utils/format";
 
-const STEP_LABEL = { CREATED: "Payout created", PROCESSING: "Sent to bank", SUCCESS: "Credited to beneficiary", FAILED: "Failed – amount refunded" };
+const STEPS = ["CREATED", "PROCESSING", "SUCCESS"];
 
 function Tracker({ txn }) {
-  const steps = txn.status === "FAILED" ? ["CREATED", "PROCESSING", "FAILED"] : ["CREATED", "PROCESSING", "SUCCESS"];
+  const failed = txn.status === "FAILED";
+  const reached = (s) => txn.history.some((h) => h.status === s);
+  const steps = failed ? ["CREATED", "PROCESSING", "FAILED"] : STEPS;
   return (
     <ol className="tracker">
       {steps.map((s) => {
         const h = txn.history.find((x) => x.status === s);
-        const state = h ? (s === "FAILED" ? "fail" : "done") : "todo";
+        const state = reached(s) ? (s === "FAILED" ? "fail" : "done") : "todo";
         return (
           <li key={s} className={`tracker__step tracker__step--${state}`}>
             <span className="tracker__dot">{state === "done" ? <CircleCheck size={16} /> : state === "fail" ? <CircleX size={16} /> : <Hourglass size={14} />}</span>
             <span>
-              <strong>{STEP_LABEL[s]}</strong>
+              <strong>{s === "CREATED" ? "Payout created" : s === "PROCESSING" ? "Sent to bank" : s === "SUCCESS" ? "Credited to beneficiary" : "Failed – amount refunded"}</strong>
               <small>{h ? fmtDateTime(h.at) : "Waiting…"}</small>
             </span>
           </li>
@@ -31,9 +33,10 @@ function Tracker({ txn }) {
 }
 
 export default function Payout() {
-  const { db, user, balance, createPayout } = useStore();
+  const { db, user, company, balances, createPayout } = useStore();
   const toast = useToast();
   const [params] = useSearchParams();
+  const beneficiaries = useMemo(() => db.beneficiaries.filter((b) => b.companyId === company.id), [db.beneficiaries, company.id]);
   const [benId, setBenId] = useState(params.get("ben") || "");
   const [query, setQuery] = useState("");
   const [amount, setAmount] = useState("");
@@ -43,17 +46,17 @@ export default function Payout() {
   const [confirming, setConfirming] = useState(false);
   const [txnId, setTxnId] = useState(null);
 
-  const ben = db.beneficiaries.find((b) => b.id === benId);
-  const fees = calcFees(db.settings, amount, mode);
-  const checks = payoutChecks({ db, user, beneficiary: ben, amount, mode, balance });
+  const ben = beneficiaries.find((b) => b.id === benId);
+  const balance = balances[company.id] || 0;
+  const fees = calcFees(company, db.settings, amount, mode);
+  const checks = payoutChecks({ db, user, company, beneficiary: ben, amount, mode, balance });
   const allOk = checks.every((c) => c.ok);
   const txn = txnId ? db.transactions.find((t) => t.id === txnId) : null;
-  const filtered = useMemo(() => db.beneficiaries.filter((b) => !query || `${b.name} ${b.accountNumber} ${b.bankName}`.toLowerCase().includes(query.toLowerCase())).slice(0, 8), [db.beneficiaries, query]);
-  const impsMax = db.settings.modeLimits.IMPS;
+  const filtered = beneficiaries.filter((b) => !query || `${b.name} ${b.accountNumber} ${b.bankName}`.toLowerCase().includes(query.toLowerCase())).slice(0, 8);
 
   useEffect(() => {
-    if (Number(amount) > impsMax && mode === "IMPS") setMode("NEFT");
-  }, [amount, mode, impsMax]);
+    if (Number(amount) > db.settings.modeLimits.IMPS && mode === "IMPS") setMode("NEFT");
+  }, [amount, mode, db.settings.modeLimits.IMPS]);
 
   const submit = () => {
     const r = createPayout({ beneficiaryId: benId, amount: Number(amount), mode, remarks, simulateFailure });
@@ -61,6 +64,7 @@ export default function Payout() {
     if (!r.ok) return toast(r.error, "error");
     setTxnId(r.id);
   };
+
   const reset = () => {
     setTxnId(null);
     setAmount("");
@@ -91,7 +95,7 @@ export default function Payout() {
               )}
               {txn.status === "FAILED" && (
                 <Alert tone="error" title={`Bank response: ${txn.bankResponse.code}`}>
-                  {txn.bankResponse.message}. {inr(txn.total)} (amount + bank fee) has been refunded to the wallet.
+                  {txn.bankResponse.message}. {inr(txn.total)} (amount + fees) has been refunded to your wallet.
                 </Alert>
               )}
               {(txn.status === "PROCESSING" || txn.status === "CREATED") && <p className="muted">Waiting for the bank’s confirmation (webhook callback). This page updates automatically.</p>}
@@ -100,7 +104,7 @@ export default function Payout() {
               <button className="btn btn--primary" onClick={reset}>
                 <Send size={16} /> New payout
               </button>
-              <Link className="btn btn--ghost" to={`/transactions?id=${txn.id}`}>
+              <Link className="btn btn--ghost" to={`/app/transactions?id=${txn.id}`}>
                 View in transactions
               </Link>
             </div>
@@ -109,6 +113,7 @@ export default function Payout() {
             <dl className="kv">
               <div><dt>Payout amount</dt><dd>{inr(txn.amount)}</dd></div>
               <div><dt>Bank fee ({txn.mode})</dt><dd>{inr(txn.bankFee)}</dd></div>
+              <div><dt>Platform fee</dt><dd>{inr(txn.platformFee)}</dd></div>
               <div className="kv__total"><dt>Total {txn.status === "FAILED" ? "(refunded)" : "deducted"}</dt><dd>{inr(txn.total)}</dd></div>
               <div><dt>Wallet balance now</dt><dd>{inr(balance)}</dd></div>
             </dl>
@@ -156,11 +161,7 @@ export default function Payout() {
                     </button>
                   </li>
                 ))}
-                {!filtered.length && (
-                  <li className="muted">
-                    No beneficiaries match. <Link to="/beneficiaries?add=1">Add a beneficiary</Link>
-                  </li>
-                )}
+                {!filtered.length && <li className="muted">No beneficiaries match. <Link to="/app/beneficiaries?add=1">Add a beneficiary</Link></li>}
               </ul>
             </>
           )}
@@ -174,15 +175,15 @@ export default function Payout() {
               </span>
             </Field>
             <Field label="Remarks" hint="Shown in reports and the bank narration">
-              <input value={remarks} maxLength={40} onChange={(e) => setRemarks(e.target.value)} placeholder="e.g. Trip advance – DL01 4521" />
+              <input value={remarks} maxLength={40} onChange={(e) => setRemarks(e.target.value)} placeholder="e.g. Invoice 2041" />
             </Field>
           </div>
           <div className="mode-picker">
             {[
-              { m: "IMPS", icon: Zap, t: "Instant, 24×7", d: `Up to ${inr(impsMax, false)} · bank fee ${inr(db.settings.bankFees.IMPS)}` },
+              { m: "IMPS", icon: Zap, t: "Instant, 24×7", d: `Up to ${inr(db.settings.modeLimits.IMPS, false)} · bank fee ${inr(db.settings.bankFees.IMPS)}` },
               { m: "NEFT", icon: Clock, t: "Half-hourly batches", d: `No upper limit · bank fee ${inr(db.settings.bankFees.NEFT)}` },
             ].map((o) => (
-              <button key={o.m} type="button" className={`mode${mode === o.m ? " active" : ""}`} onClick={() => setMode(o.m)} disabled={o.m === "IMPS" && Number(amount) > impsMax}>
+              <button key={o.m} type="button" className={`mode${mode === o.m ? " active" : ""}`} onClick={() => setMode(o.m)} disabled={o.m === "IMPS" && Number(amount) > db.settings.modeLimits.IMPS}>
                 <o.icon size={20} />
                 <span>
                   <strong>{o.m}</strong>
@@ -205,6 +206,7 @@ export default function Payout() {
             <dl className="kv">
               <div><dt>Payout amount</dt><dd>{inr(fees.amount)}</dd></div>
               <div><dt>Bank fee ({mode})</dt><dd>{inr(fees.bankFee)}</dd></div>
+              <div><dt>Platform fee <small>({company.type === "owner" ? "owner – free" : company.fee.type === "percent" ? `${company.fee.value}%` : "fixed"})</small></dt><dd>{inr(fees.platformFee)}</dd></div>
               <div className="kv__total"><dt>Total deduction</dt><dd>{inr(fees.total)}</dd></div>
               <div><dt>Wallet balance</dt><dd>{inr(balance)}</dd></div>
               <div><dt>Balance after payout</dt><dd className={balance - fees.total < 0 ? "neg" : ""}>{inr(balance - fees.total)}</dd></div>
@@ -252,7 +254,7 @@ export default function Payout() {
             </p>
             <dl className="kv">
               <div><dt>Mode</dt><dd>{mode}</dd></div>
-              <div><dt>Bank fee</dt><dd>{inr(fees.bankFee)}</dd></div>
+              <div><dt>Fees</dt><dd>{inr(fees.bankFee + fees.platformFee)}</dd></div>
               <div className="kv__total"><dt>Debited from wallet</dt><dd>{inr(fees.total)}</dd></div>
               {remarks && <div><dt>Remarks</dt><dd>{remarks}</dd></div>}
             </dl>

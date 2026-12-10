@@ -4,7 +4,6 @@ import { inr, inrCompact } from "../utils/format";
 const axis = { fontSize: 11, fill: "#64748b" };
 const grid = <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />;
 const tooltipStyle = { borderRadius: 10, border: "1px solid #e2e8f0", boxShadow: "0 8px 24px rgba(15,23,42,.08)", fontSize: 12 };
-const xAxis = <XAxis dataKey="label" tick={axis} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} />;
 
 export function VolumeChart({ data, height = 260 }) {
   return (
@@ -17,7 +16,7 @@ export function VolumeChart({ data, height = 260 }) {
           </linearGradient>
         </defs>
         {grid}
-        {xAxis}
+        <XAxis dataKey="label" tick={axis} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} />
         <YAxis tick={axis} tickLine={false} axisLine={false} tickFormatter={inrCompact} width={64} />
         <Tooltip contentStyle={tooltipStyle} formatter={(v) => [inr(v, false), "Payout volume"]} />
         <Area type="monotone" dataKey="volume" stroke="#4f46e5" strokeWidth={2} fill="url(#vol)" />
@@ -31,7 +30,7 @@ export function SuccessRateChart({ data, height = 220 }) {
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
         {grid}
-        {xAxis}
+        <XAxis dataKey="label" tick={axis} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} />
         <YAxis tick={axis} tickLine={false} axisLine={false} domain={[80, 100]} tickFormatter={(v) => `${v}%`} width={44} />
         <Tooltip contentStyle={tooltipStyle} formatter={(v) => [`${v}%`, "Success rate"]} />
         <Line type="monotone" dataKey="successRate" stroke="#059669" strokeWidth={2} dot={false} connectNulls />
@@ -40,15 +39,16 @@ export function SuccessRateChart({ data, height = 220 }) {
   );
 }
 
-export function BankFeeChart({ data, height = 220 }) {
+export function RevenueChart({ data, height = 220 }) {
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
         {grid}
-        {xAxis}
-        <YAxis tick={axis} tickLine={false} axisLine={false} tickFormatter={(v) => `₹${v}`} width={48} />
-        <Tooltip contentStyle={tooltipStyle} formatter={(v) => [inr(v), "Bank charges"]} />
-        <Bar dataKey="bankFees" fill="#4f46e5" radius={[4, 4, 0, 0]} />
+        <XAxis dataKey="label" tick={axis} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} />
+        <YAxis tick={axis} tickLine={false} axisLine={false} tickFormatter={inrCompact} width={56} />
+        <Tooltip contentStyle={tooltipStyle} formatter={(v, n) => [inr(v), n === "platformFees" ? "Platform revenue" : "Bank fees"]} />
+        <Bar dataKey="platformFees" stackId="a" fill="#4f46e5" radius={[0, 0, 0, 0]} />
+        <Bar dataKey="bankFees" stackId="a" fill="#a5b4fc" radius={[4, 4, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
   );

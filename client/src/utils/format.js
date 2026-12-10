@@ -45,3 +45,6 @@ export const initials = (name = "") =>
     .slice(0, 2)
     .map((p) => p[0].toUpperCase())
     .join("");
+
+export const feeLabel = (company) =>
+  company.type === "owner" ? "No platform fee (owner)" : company.fee.type === "percent" ? `${company.fee.value}% per payout` : `${inr(company.fee.value)} per payout`;
